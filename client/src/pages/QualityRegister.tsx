@@ -29,10 +29,14 @@ interface QualityFormData {
   productionRecordId?: number;
 }
 
+type ProductionDraft = Pick<QualityFormData, 'totalProduced' | 'totalApproved' | 'totalRejected'>;
+
 const QualityRegister = () => {
   const [step, setStep] = useState<number>(1);
   const [showSummary, setShowSummary] = useState<boolean>(false);
   const [showEditProduction, setShowEditProduction] = useState<boolean>(false);
+  const [productionDraft, setProductionDraft] = useState<ProductionDraft>({ totalProduced: 0, totalApproved: 0, totalRejected: 0 });
+  const [editError, setEditError] = useState('');
   const [formData, setFormData] = useState<QualityFormData>({
     productId: '',
     lotNumber: '',
@@ -83,6 +87,37 @@ const QualityRegister = () => {
       },
     }
   );
+
+  const updateProductionMutation = useMutation(
+    (totals: { totalProduced: number; totalApproved: number; totalRejected: number }) =>
+      qualityAPI.updateProductionRecord(formData.productionRecordId!, totals),
+    {
+      onSuccess: (response) => {
+        const record = response.data.data;
+        setFormData((previous) => ({ ...previous, totalProduced: record.totalProduced,
+          totalApproved: record.totalApproved, totalRejected: record.totalRejected }));
+        setShowEditProduction(false);
+        queryClient.invalidateQueries('dashboard-metrics');
+        toast.success('Registro de producción actualizado');
+      },
+      onError: (error: any) => setEditError(error.response?.data?.message || 'No se pudieron guardar los cambios'),
+    }
+  );
+
+  const handleEditProductionSubmit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (updateProductionMutation.isLoading) return;
+    const totals = { totalProduced: Number(productionDraft.totalProduced),
+      totalApproved: Number(productionDraft.totalApproved), totalRejected: Number(productionDraft.totalRejected) };
+    if (!Object.values(totals).every(Number.isSafeInteger) || totals.totalProduced <= 0 ||
+        totals.totalApproved < 0 || totals.totalRejected < 0 ||
+        totals.totalApproved + totals.totalRejected > totals.totalProduced) {
+      setEditError('Introduce cantidades enteras válidas. Los aprobados y rechazados no pueden superar el total producido.');
+      return;
+    }
+    setEditError('');
+    updateProductionMutation.mutate(totals);
+  };
 
   const createQualityControlMutation = useMutation(
     (data: any) => qualityAPI.createQualityControl(data),
@@ -152,6 +187,15 @@ const QualityRegister = () => {
 
   const handleQualitySubmit = (e: FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
+
+    if (formData.defects.some(defect => !defect.defectType || !Number.isSafeInteger(defect.quantity) || defect.quantity < 0)) {
+      toast.error('Selecciona el tipo de cada defecto e introduce cantidades enteras no negativas');
+      return;
+    }
+    if (formData.defects.reduce((sum, defect) => sum + defect.quantity, 0) > Number(formData.totalProduced)) {
+      toast.error('Los defectos no pueden superar el total producido (merma máxima: 100 %)');
+      return;
+    }
     
     // Validar que hay al menos un defecto si se rechazaron productos
     const totalRejected = parseInt(formData.totalRejected.toString());
@@ -341,7 +385,12 @@ const QualityRegister = () => {
                 <h3 className="font-semibold text-lg">Resumen del Registro de Producción</h3>
                 <button
                   type="button"
-                  onClick={() => setShowEditProduction(true)}
+                  onClick={() => {
+                    setProductionDraft({ totalProduced: formData.totalProduced,
+                      totalApproved: formData.totalApproved, totalRejected: formData.totalRejected });
+                    setEditError('');
+                    setShowEditProduction(true);
+                  }}
                   className="btn btn-secondary text-xs"
                 >
                   Editar
@@ -565,27 +614,25 @@ const QualityRegister = () => {
 
           {/* Modal de edición de producción */}
           {showEditProduction && (
-            <Dialog title={"Editar registro de producción"} onClose={() => setShowEditProduction(false)} wide
+            <Dialog title={"Editar registro de producción"} onClose={() => setShowEditProduction(false)} busy={updateProductionMutation.isLoading} wide
           description="Revisa las cantidades y guarda los cambios para continuar.">
             <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    setShowEditProduction(false);
-                  }}
+                  onSubmit={handleEditProductionSubmit}
                   className="space-y-4"
                 >
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                      <label htmlFor="qualityregister-field-13" className="block text-sm font-medium text-gray-700 mb-1">
                         Total Producido *
                       </label>
                       <input id="qualityregister-field-13"
                         type="number"
                         className="input"
-                        value={formData.totalProduced}
-                        onChange={(e) => setFormData({ ...formData, totalProduced: e.target.value })}
+                        value={productionDraft.totalProduced}
+                        onChange={(e) => setProductionDraft({ ...productionDraft, totalProduced: e.target.value })}
+                        disabled={updateProductionMutation.isLoading}
                         required
-                        min="0"
+                        min="1"
                       />
                     </div>
                     <div>
@@ -595,8 +642,9 @@ const QualityRegister = () => {
                       <input id="qualityregister-field-14"
                         type="number"
                         className="input"
-                        value={formData.totalApproved}
-                        onChange={(e) => setFormData({ ...formData, totalApproved: e.target.value })}
+                        value={productionDraft.totalApproved}
+                        onChange={(e) => setProductionDraft({ ...productionDraft, totalApproved: e.target.value })}
+                        disabled={updateProductionMutation.isLoading}
                         required
                         min="0"
                       />
@@ -608,23 +656,26 @@ const QualityRegister = () => {
                       <input id="qualityregister-field-15"
                         type="number"
                         className="input"
-                        value={formData.totalRejected}
-                        onChange={(e) => setFormData({ ...formData, totalRejected: e.target.value })}
+                        value={productionDraft.totalRejected}
+                        onChange={(e) => setProductionDraft({ ...productionDraft, totalRejected: e.target.value })}
+                        disabled={updateProductionMutation.isLoading}
                         required
                         min="0"
                       />
                     </div>
                   </div>
+                  {editError && <p role="alert" className="text-sm text-red-700">{editError}</p>}
                   <div className="flex justify-end space-x-3 mt-6">
                     <button
                       type="button"
                       onClick={() => setShowEditProduction(false)}
+                      disabled={updateProductionMutation.isLoading}
                       className="btn btn-secondary"
                     >
                       Cancelar
                     </button>
-                    <button type="submit" className="btn btn-primary">
-                      Guardar Cambios
+                    <button type="submit" className="btn btn-primary" disabled={updateProductionMutation.isLoading}>
+                      {updateProductionMutation.isLoading ? 'Guardando...' : 'Guardar Cambios'}
                     </button>
                   </div>
                 </form>

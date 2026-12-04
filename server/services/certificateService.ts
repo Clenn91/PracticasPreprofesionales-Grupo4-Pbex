@@ -216,7 +216,7 @@ const generateCertificatePDF = async (certificate: CertificateInstance): Promise
       include: [
         { model: Product, as: 'product' },
         { model: ProductionRecord, as: 'productionRecord' },
-        { model: QualityControl, as: 'qualityControl' },
+        { model: QualityControl, as: 'qualityControl', include: [{ model: Defect, as: 'defects' }] },
       ],
     });
     const htmlContent = generateCertificateHTML(certificateWithRelations as any);
@@ -332,7 +332,7 @@ const generateCertificateHTML = (certificate: any): string => {
         </div>
         <div class="info-row">
           <div class="info-label">Fecha de Producción:</div>
-          <div class="info-value">${productionRecord?.productionDate ? new Date(productionRecord.productionDate).toLocaleDateString('es-PE') : 'N/A'}</div>
+          <div class="info-value">${productionRecord?.productionDate ? new Date(productionRecord.productionDate).toLocaleDateString('es-PE', { timeZone: 'UTC' }) : 'N/A'}</div>
         </div>
         <div class="info-row">
           <div class="info-label">Turno:</div>

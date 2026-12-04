@@ -17,6 +17,7 @@
     "test:performance": "tsx ../test/performance/health.performance.test.ts",
     "test:access": "tsx ../test/functional/access.functional.test.mts",
     "test:access:ui": "node --import tsx ../test/ui/access.ui.mjs",
+    "test:quality-integrity": "tsx ../test/functional/quality-integrity.functional.test.mts",
     "test:all-core": "npm run test:unit && npm run test:functional && npm run test:performance",
     "test": "tsx scripts/runTestsAndReport.ts"
   },

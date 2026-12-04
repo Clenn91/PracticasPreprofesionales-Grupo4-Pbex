@@ -1,4 +1,5 @@
-import sequelize, { testConnection } from '../config/database.js';
+import { testConnection } from '../config/database.js';
+import { sequelize } from '../models/index.js';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -11,7 +12,8 @@ const initDatabase = async (): Promise<void> => {
     const connected = await testConnection();
     if (!connected) {
       console.error('✗ No se pudo conectar a la base de datos');
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     // Sincronizar modelos (crear tablas)
@@ -19,11 +21,12 @@ const initDatabase = async (): Promise<void> => {
     console.log('✓ Tablas creadas/verificadas correctamente\n');
 
     console.log('✓ Base de datos inicializada correctamente');
-    process.exit(0);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : 'Error desconocido';
     console.error('✗ Error al inicializar base de datos:', errorMessage);
-    process.exit(1);
+    process.exitCode = 1;
+  } finally {
+    await sequelize.close();
   }
 };
 

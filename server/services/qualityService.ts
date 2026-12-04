@@ -5,10 +5,11 @@ import {
   Product,
   Alert,
   User,
+  sequelize,
 } from '../models/index.js';
 import { Op } from 'sequelize';
 import { sendAlertEmail, isEmailEnabled } from '../config/email.js';
-import { DEFAULT_ALERT_THRESHOLD } from '../config/constants.js';
+import { DEFAULT_ALERT_THRESHOLD, DEFECT_TYPES } from '../config/constants.js';
 import type {
   PaginationResult,
   ProductionRecordInstance,
@@ -29,6 +30,28 @@ interface ProductionRecordData {
   totalRejected: number;
   notes?: string | null;
 }
+
+interface ProductionTotals {
+  totalProduced: number;
+  totalApproved: number;
+  totalRejected: number;
+}
+
+const qualityError = (message: string, statusCode = 400): Error & { statusCode: number } =>
+  Object.assign(new Error(message), { statusCode });
+
+const validateProductionTotals = ({ totalProduced, totalApproved, totalRejected }: ProductionTotals): void => {
+  if (![totalProduced, totalApproved, totalRejected].every(Number.isSafeInteger)) {
+    throw qualityError('Las cantidades deben ser números enteros');
+  }
+  if (totalProduced <= 0) throw qualityError('El total producido debe ser mayor a 0');
+  if (totalApproved < 0 || totalRejected < 0) {
+    throw qualityError('Los valores de aprobados y rechazados no pueden ser negativos');
+  }
+  if (totalApproved + totalRejected > totalProduced) {
+    throw qualityError('La suma de aprobados y rechazados no puede ser mayor que el total producido');
+  }
+};
 
 interface QualityControlData {
   productionRecordId: number;
@@ -85,21 +108,7 @@ export const createProductionRecord = async (
     notes,
   } = recordData;
 
-  // Validar que totalApproved + totalRejected <= totalProduced
-  if (totalApproved + totalRejected > totalProduced) {
-    throw new Error(
-      `La suma de aprobados (${totalApproved}) y rechazados (${totalRejected}) no puede ser mayor que el total producido (${totalProduced})`
-    );
-  }
-
-  // Validar que los valores sean positivos
-  if (totalProduced <= 0) {
-    throw new Error('El total producido debe ser mayor a 0');
-  }
-
-  if (totalApproved < 0 || totalRejected < 0) {
-    throw new Error('Los valores de aprobados y rechazados no pueden ser negativos');
-  }
+  validateProductionTotals({ totalProduced, totalApproved, totalRejected });
 
   const record = await ProductionRecord.create({
     productId,
@@ -122,6 +131,29 @@ export const createProductionRecord = async (
   }) as ProductionRecordInstance;
 };
 
+export const updateProductionRecord = async (
+  recordId: number,
+  updates: Partial<ProductionTotals>
+): Promise<ProductionRecordInstance> => {
+  if (!Number.isSafeInteger(recordId) || recordId <= 0) throw qualityError('Registro de producción inválido');
+  return sequelize.transaction(async (transaction) => {
+    // Use the same lock as control creation so quantities cannot change under a control.
+    const record = await ProductionRecord.findByPk(recordId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!record) throw qualityError('Registro de producción no encontrado', 404);
+    if (await QualityControl.findOne({ where: { productionRecordId: recordId }, transaction })) {
+      throw qualityError('No se puede editar una producción que ya tiene control de calidad', 409);
+    }
+    const totals = {
+      totalProduced: updates.totalProduced === undefined ? record.totalProduced : updates.totalProduced,
+      totalApproved: updates.totalApproved === undefined ? record.totalApproved : updates.totalApproved,
+      totalRejected: updates.totalRejected === undefined ? record.totalRejected : updates.totalRejected,
+    };
+    validateProductionTotals(totals);
+    await record.update(totals, { transaction });
+    return record;
+  });
+};
+
 export const createQualityControl = async (
   controlData: QualityControlData
 ): Promise<QualityControlInstance> => {
@@ -138,75 +170,53 @@ export const createQualityControl = async (
     defects,
   } = controlData;
 
-  // Validar que el registro de producción existe
-  const productionRecord = await ProductionRecord.findByPk(productionRecordId);
-  if (!productionRecord) {
-    throw new Error('Registro de producción no encontrado');
+  if (!Array.isArray(defects ?? [])) throw qualityError('Los defectos deben ser una lista');
+  const defectRows = defects ?? [];
+  for (const defect of defectRows) {
+    if (!defect || !Object.values(DEFECT_TYPES).includes(defect.defectType as any)) {
+      throw qualityError('Tipo de defecto inválido');
+    }
+    if (!Number.isSafeInteger(defect.quantity) || defect.quantity < 0) {
+      throw qualityError('La cantidad de cada defecto debe ser un entero no negativo');
+    }
   }
 
-  // Validar que no exista ya un control de calidad para este registro
-  const existingControl = await QualityControl.findOne({
-    where: { productionRecordId },
-  });
-
-  if (existingControl) {
-    throw new Error('Ya existe un control de calidad para este registro de producción. Cada registro solo puede tener un control de calidad.');
-  }
-
-  // Calcular porcentaje de merma
-  const totalDefects = defects?.reduce((sum, d) => sum + (d.quantity || 0), 0) || 0;
-  const totalProduced = productionRecord.totalProduced || 1;
-  const wastePercentage = totalProduced > 0
-    ? ((totalDefects / totalProduced) * 100).toFixed(2)
-    : 0;
-
-  // Crear control de calidad
-  const qualityControl = await QualityControl.create({
-    productionRecordId,
-    userId,
-    weight,
-    diameter,
-    height,
-    width,
-    otherMeasurements,
-    wastePercentage: parseFloat(String(wastePercentage)),
-    approved: approved ?? true,
-    notes,
-  });
-
-  // Crear defectos asociados
-  if (defects && defects.length > 0) {
-    await Promise.all(
-      defects.map((defect) =>
-        Defect.create({
-          qualityControlId: qualityControl.id,
-          defectType: defect.defectType as any,
-          quantity: defect.quantity,
-          description: defect.description,
-        })
-      )
-    );
-  }
-
-  // Verificar si se debe generar alerta
-  const product = await Product.findByPk(productionRecord!.productId);
-  const threshold = product?.alertThreshold || DEFAULT_ALERT_THRESHOLD;
-
-  const wastePercentageNum = parseFloat(String(wastePercentage));
-  if (wastePercentageNum > threshold) {
-    // Crear alerta
-    const alert = await Alert.create({
-      productId: productionRecord!.productId,
-      productionRecordId,
-      qualityControlId: qualityControl.id,
-      alertType: 'waste_threshold',
-      threshold,
-      actualValue: wastePercentageNum,
-      status: 'activa',
+  const { qualityControl, productionRecord, product, alert, threshold, wastePercentage } = await sequelize.transaction(async (transaction) => {
+    const productionRecord = await ProductionRecord.findByPk(productionRecordId, {
+      transaction, lock: transaction.LOCK.UPDATE,
     });
+    if (!productionRecord) throw qualityError('Registro de producción no encontrado', 404);
+    if (await QualityControl.findOne({ where: { productionRecordId }, transaction })) {
+      throw qualityError('Ya existe un control de calidad para este registro de producción. Cada registro solo puede tener un control de calidad.', 409);
+    }
+    const totalDefects = defectRows.reduce((sum, defect) => sum + defect.quantity, 0);
+    if (productionRecord.totalProduced <= 0 || totalDefects > productionRecord.totalProduced) {
+      throw qualityError('Los defectos no pueden superar el total producido (merma máxima: 100 %)');
+    }
+    const wastePercentage = Number(((totalDefects / productionRecord.totalProduced) * 100).toFixed(2));
+    const qualityControl = await QualityControl.create({
+      productionRecordId, userId, weight, diameter, height, width, otherMeasurements,
+      wastePercentage, approved: approved ?? true, notes,
+    }, { transaction });
+    // Keep writes sequential: any database error rolls back the entire control.
+    for (const defect of defectRows) {
+      await Defect.create({
+        qualityControlId: qualityControl.id, defectType: defect.defectType as any,
+        quantity: defect.quantity, description: defect.description,
+      }, { transaction });
+    }
+    const product = await Product.findByPk(productionRecord.productId, { transaction });
+    const threshold = Number(product?.alertThreshold ?? DEFAULT_ALERT_THRESHOLD);
+    const alert = wastePercentage > threshold ? await Alert.create({
+      productId: productionRecord.productId, productionRecordId, qualityControlId: qualityControl.id,
+      alertType: 'waste_threshold', threshold, actualValue: wastePercentage, status: 'activa',
+    }, { transaction }) : null;
+    return { qualityControl, productionRecord, product, alert, threshold, wastePercentage };
+  });
 
-    // Enviar email si está configurado
-    if (isEmailEnabled) {
+  // Notifications happen after commit; a mail failure must not turn a saved control into an HTTP error.
+  if (alert && isEmailEnabled) {
+    try {
       const supervisors = await User.findAll({
         where: {
           role: { [Op.in]: ['supervisor', 'administrador'] },
@@ -214,17 +224,21 @@ export const createQualityControl = async (
         },
       });
 
+      let emailSent = supervisors.length > 0;
       for (const supervisor of supervisors) {
-        await sendAlertEmail(supervisor.email, {
+        const result = await sendAlertEmail(supervisor.email, {
           productName: product!.name,
           lotNumber: productionRecord!.lotNumber,
-          wastePercentage: wastePercentageNum,
+          wastePercentage,
           threshold,
           date: new Date(),
         });
+        emailSent = result.success && emailSent;
       }
 
-      await alert.update({ emailSent: true });
+      await alert.update({ emailSent });
+    } catch (error) {
+      console.error('No se pudo enviar la notificación de calidad:', error);
     }
   }
 

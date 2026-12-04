@@ -297,6 +297,7 @@ npm run type-check # Verificar tipos TypeScript sin compilar
 npm test           # Pruebas existentes e informe PDF con resultados de la ejecución
 npm run test:access    # Regresión de permisos y flujo funcional en una base pbex_test_*
 npm run test:access:ui # Regresión en Chromium con los datos de test:access
+npm run test:quality-integrity # Integridad de producción/calidad, PDF e instalación; limpieza automática
 ```
 
 Las regresiones de acceso requieren una base PostgreSQL local previamente creada cuyo nombre empiece por `pbex_test_`. Desde `server/`, configura las variables solo para esa terminal y ejecuta, en este orden:
@@ -310,6 +311,8 @@ npm.cmd run test:access:ui
 ```
 
 Las pruebas crean sus propios datos y desactivan el correo; no necesitan `seed`. La prueba de navegador inicia y cierra sus servidores locales temporales. Los resultados, CSV y PDF descargados quedan en `test/results/access/`. El resto de credenciales de conexión se toma de la configuración local del servidor.
+
+`npm run test:quality-integrity` usa las credenciales PostgreSQL locales de `server/.env` para crear una base nueva `pbex_test_integrity_*`. Requiere permiso para crear bases, Chromium (Puppeteer) y `pdftotext` disponible en PATH o mediante `PDFTOTEXT_PATH`; en Windows también detecta la copia incluida en Git. Comprueba `init-db` desde cero y su repetición, guardado y cancelación de ediciones, rollback ante un error de base de datos, concurrencia, límites de merma y certificados PDF en Lima y UTC. Al terminar, incluso si una comprobación falla, cierra sus servidores y navegador, elimina su base temporal y verifica que los puertos queden libres. Conserva los resultados y PDF de evidencia en `test/results/quality-integrity/`.
 
 ### Frontend (`client/`)
 

@@ -4,6 +4,7 @@ import {
   createQualityControlController,
   getQualityControlsController,
   getProductionRecordsController,
+  updateProductionRecordController,
 } from '../controllers/qualityController.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { USER_ROLES } from '../config/constants.js';
@@ -24,6 +25,7 @@ router.get(
   '/production-records',
   getProductionRecordsController
 );
+router.patch('/production-records/:id', updateProductionRecordController);
 
 // Control de calidad
 router.post(

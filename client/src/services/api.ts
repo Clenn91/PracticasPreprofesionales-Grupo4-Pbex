@@ -61,6 +61,8 @@ export const authAPI = {
 
 export const qualityAPI = {
   createProductionRecord: (data: any) => api.post('/quality/production-records', data),
+  updateProductionRecord: (id: number, data: { totalProduced: number; totalApproved: number; totalRejected: number }) =>
+    api.patch(`/quality/production-records/${id}`, data),
   getProductionRecords: (params?: any) => api.get('/quality/production-records', { params }),
   createQualityControl: (data: any) => api.post('/quality/quality-controls', data),
   getQualityControls: (params?: any) => api.get('/quality/quality-controls', { params }),

@@ -4,6 +4,7 @@ import {
   createQualityControl,
   getQualityControls,
   getProductionRecords,
+  updateProductionRecord,
 } from '../services/qualityService.js';
 import type { AuthRequest } from '../types/index.js';
 
@@ -30,6 +31,22 @@ export const createProductionRecordController = async (
       success: true,
       data: record,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateProductionRecordController = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { totalProduced, totalApproved, totalRejected } = req.body;
+    const record = await updateProductionRecord(Number(req.params.id), {
+      totalProduced, totalApproved, totalRejected,
+    });
+    res.json({ success: true, data: record });
   } catch (error) {
     next(error);
   }
