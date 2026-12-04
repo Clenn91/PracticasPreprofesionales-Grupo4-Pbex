@@ -36,7 +36,10 @@ Thumbs.db
 # Testing
 coverage/
 .nyc_output/
-test/
+
+# Resultados generados de las pruebas
+/test/results/
+/test/INFORME_PRUEBAS_AUTO.pdf
 
 # Temporary files
 *.tmp
