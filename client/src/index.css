@@ -1,0 +1,68 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body { @apply bg-gray-50 font-sans text-gray-800 antialiased; font-size: 1rem; line-height: 1.5; }
+  h1, h2, h3, h4 { @apply text-primary-700; line-height: 1.2; }
+  h1, h2 { letter-spacing: -0.025em; }
+  button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+  button { touch-action: manipulation; }
+  :focus-visible { outline: 3px solid #2ca6d0; outline-offset: 3px; }
+  input[type='checkbox'], input[type='radio'] { accent-color: #073477; }
+  input, select, textarea { min-width: 0; }
+  textarea { resize: vertical; }
+  ::selection { background: #d4eff8; color: #062b68; }
+}
+
+@layer components {
+  .btn { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-transparent px-5 py-2.5 text-sm font-semibold transition-colors duration-150; text-align: center; }
+  .btn:disabled { @apply cursor-not-allowed opacity-50; }
+  .btn-primary { @apply border-primary-600 bg-primary-600 text-white hover:border-primary-800 hover:bg-primary-800; }
+  .btn-secondary { @apply border-gray-300 bg-white text-primary-700 hover:border-primary-300 hover:bg-primary-50; }
+  .btn-accent { @apply border-accent-500 bg-accent-500 text-primary-900 hover:border-accent-100 hover:bg-accent-100; }
+  .btn-danger { @apply border-red-700 bg-red-700 text-white hover:bg-red-800; }
+  .btn-warning { @apply border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100; }
+  .input { @apply block min-h-11 w-full rounded-md border border-gray-300 bg-white px-3 py-2.5 text-base text-gray-900 placeholder:text-gray-400 focus:border-accent-600 focus:outline-none focus:ring-2 focus:ring-accent-100 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500; }
+  select.input { appearance: none; padding-right: 2.5rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23062b68' stroke-width='1.5' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-position: right .875rem center; background-repeat: no-repeat; }
+  .card { @apply rounded-lg border border-gray-200 bg-white p-5 sm:p-6; }
+  .table { @apply w-full border-collapse; }
+  .table th { @apply border-b border-gray-200 bg-primary-50 px-4 py-3 text-left text-sm font-semibold text-primary-700; }
+  .table td { @apply border-b border-gray-100 px-4 py-4 text-sm text-gray-800; }
+  .table tbody tr:last-child td { @apply border-b-0; }
+  .table tbody tr:hover { @apply bg-gray-50; }
+  .section-label { @apply mb-3 text-sm font-semibold uppercase tracking-wider text-accent-700; }
+  .brand-logo { @apply block h-auto w-36 sm:w-44; }
+  .page-heading { @apply flex flex-wrap items-start justify-between gap-4; }
+  .form-actions { @apply flex flex-wrap justify-end gap-3 border-t border-gray-200 pt-5; }
+  .dialog { @apply m-auto w-[calc(100%-2rem)] max-w-lg overflow-hidden rounded-xl border border-gray-200 bg-white p-0 text-gray-800; max-height: calc(100dvh - 2rem); box-shadow: 0 20px 70px rgb(4 28 67 / 20%); }
+  .dialog[open] { display: flex; flex-direction: column; }
+  .dialog::backdrop { background: rgb(4 28 67 / 58%); }
+  .dialog-header { @apply flex shrink-0 items-start justify-between gap-4 border-b border-gray-200 px-5 py-5 sm:px-6; }
+  .dialog-body { @apply overflow-y-auto overscroll-contain p-5 sm:p-6; }
+  .dialog-body form > div:last-child:has(> .btn), .dialog-body > div:last-child:has(> .btn) { @apply mt-6 flex flex-wrap justify-end gap-3 border-t border-gray-200 bg-white pt-5; }
+  .dialog-body form > div:last-child > .btn, .dialog-body > div:last-child > .btn { margin-left: 0; }
+  .filter-panel { @apply rounded-lg border border-gray-200 bg-white p-5; }
+  .filter-title { @apply mb-3 border-b border-gray-200 pb-3 text-sm font-bold tracking-wide text-primary-700; }
+  .filter-option { @apply flex min-h-11 cursor-pointer items-center gap-3 rounded px-2 py-2 text-sm text-gray-700 hover:bg-primary-50; }
+  .filter-option:has(input:checked) { @apply bg-primary-50 font-semibold text-primary-700; }
+  .catalog-card { @apply flex h-full flex-col rounded-lg border border-gray-200 bg-white p-5; }
+  .catalog-card:hover { @apply border-primary-300; }
+  .public-nav-link { @apply inline-flex min-h-11 items-center border-b-2 border-transparent px-2 text-sm font-semibold text-primary-700 hover:border-accent-500; }
+  .public-nav-link[aria-current='page'] { @apply border-accent-500; }
+  .footer h3, .hero h1, .page-header h1 { color: white; }
+  .footer a:hover { color: #b9e7f6; }
+  .admin-content > .space-y-6 > .flex.justify-between { @apply flex-wrap gap-4; }
+  .admin-content .card { min-width: 0; }
+  .admin-content h1 { @apply text-primary-700; }
+  .admin-content .text-xs { font-size: .875rem; }
+}
+
+@media (max-width: 639px) {
+  .dialog-body form > div:last-child:has(> .btn) > .btn { flex: 1 1 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
