@@ -43,9 +43,14 @@ export const updateProductionRecordController = async (
 ): Promise<void> => {
   try {
     const { totalProduced, totalApproved, totalRejected } = req.body;
+    // PATCH retains its quantity-only contract; PUT saves the full first step of the wizard.
+    const details = req.method === 'PUT' ? {
+      productId: req.body.productId, lotNumber: req.body.lotNumber, productionDate: req.body.productionDate,
+      shift: req.body.shift, productionLine: req.body.productionLine,
+    } : undefined;
     const record = await updateProductionRecord(Number(req.params.id), {
       totalProduced, totalApproved, totalRejected,
-    });
+    }, details);
     res.json({ success: true, data: record });
   } catch (error) {
     next(error);

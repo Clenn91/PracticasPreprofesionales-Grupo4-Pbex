@@ -59,8 +59,21 @@ export const authAPI = {
   getCurrentUser: () => api.get('/auth/me'),
 };
 
+export interface ProductionRecordInput {
+  productId: number;
+  lotNumber: string;
+  productionDate: string;
+  shift: string;
+  productionLine: string;
+  totalProduced: number;
+  totalApproved: number;
+  totalRejected: number;
+}
+
 export const qualityAPI = {
   createProductionRecord: (data: any) => api.post('/quality/production-records', data),
+  saveProductionRecord: (id: number, data: ProductionRecordInput) =>
+    api.put(`/quality/production-records/${id}`, data),
   updateProductionRecord: (id: number, data: { totalProduced: number; totalApproved: number; totalRejected: number }) =>
     api.patch(`/quality/production-records/${id}`, data),
   getProductionRecords: (params?: any) => api.get('/quality/production-records', { params }),

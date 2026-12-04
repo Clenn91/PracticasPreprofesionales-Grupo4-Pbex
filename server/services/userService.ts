@@ -23,6 +23,7 @@ export interface UserData {
   password: string;
   fullName: string;
   role?: UserRole;
+  active?: boolean;
 }
 
 interface UpdateUserData {
@@ -84,7 +85,10 @@ export const getUserById = async (userId: number): Promise<PublicUserData> => {
 export const createUser = async (userData: UserData, actor: UserInstance | undefined): Promise<PublicUserData> => {
   assertUserManagement(actor);
   if (userData.role !== undefined) validateAssignableRole(userData.role);
-  const { username, email, password, fullName, role } = userData;
+  if (userData.active !== undefined && typeof userData.active !== 'boolean') {
+    throw accessError('El estado activo debe ser verdadero o falso', 400);
+  }
+  const { username, email, password, fullName, role, active } = userData;
 
   // Verificar si el usuario ya existe
   const existingUser = await User.findOne({
@@ -103,6 +107,7 @@ export const createUser = async (userData: UserData, actor: UserInstance | undef
     password,
     fullName,
     role: role || USER_ROLES.ASSISTANT,
+    active: active ?? true,
   });
 
   return user.toPublicJSON();

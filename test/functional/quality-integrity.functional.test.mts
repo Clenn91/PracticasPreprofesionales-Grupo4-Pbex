@@ -89,6 +89,28 @@ try {
     return result;
   }
   for (const role of Object.keys(users)) tokens[role] = (await api('/auth/login', 'POST', { username: users[role].username, password }, role)).data.token;
+  for (const endpoint of ['/users', '/auth/register']) {
+    for (const active of [false, true, undefined]) {
+      const suffix = `${endpoint === '/users' ? 'user' : 'register'}_${String(active)}`;
+      const data = { username: `state_${suffix}`, email: `state_${suffix}@example.test`,
+        fullName: `Estado ${suffix}`, password, role: 'asistente_calidad', ...(active === undefined ? {} : { active }) };
+      const response = await api(endpoint, 'POST', data, 'administrador', 201);
+      check(response.data.active === (active ?? true) && (await User.findByPk(response.data.id))!.active === (active ?? true),
+        `${endpoint}: creation preserves active=${String(active)} and defaults omitted state to true`);
+      await api('/auth/login', 'POST', { username: data.username, password }, 'anonymous', active === false ? 401 : 200);
+      if (active === false) {
+        await api(`/users/${response.data.id}`, 'PUT', { active: true });
+        await api('/auth/login', 'POST', { username: data.username, password }, 'anonymous');
+        checks.push(`${endpoint}: inactive account cannot log in until activated`);
+      }
+    }
+    const beforeInvalidUsers = await User.count();
+    for (const active of ['false', 0, null]) {
+      await api(endpoint, 'POST', { username: `invalid_${checks.length}`, email: `invalid_${checks.length}@example.test`,
+        fullName: 'Estado inválido', password, active }, 'administrador', 400);
+    }
+    check(await User.count() === beforeInvalidUsers, `${endpoint}: invalid active states create no accounts`);
+  }
   let lot = 0;
   async function production(totalProduced = 100) {
     return (await api('/quality/production-records', 'POST', { productId: product.id, lotNumber: `INTEGRITY-${++lot}`,
@@ -107,6 +129,29 @@ try {
     await api(`/quality/production-records/${p.id}`, 'PATCH', totals, 'administrador', 400);
   }
   check((await ProductionRecord.findByPk(p.id))!.totalProduced === 200, 'invalid production edits leave stored quantities unchanged');
+  const otherProduct = await Product.create({ name: 'Producto alternativo', code: 'INTEGRITY-OTHER', category: 'FRASCOS', material: 'PVC', active: true });
+  const fullEdit = await production();
+  const fullPayload = { productId: otherProduct.id, lotNumber: 'INTEGRITY-FULL-EDIT', productionDate: '2026-12-03',
+    shift: 'noche', productionLine: 'L2', totalProduced: 200, totalApproved: 180, totalRejected: 20,
+    userId: users.supervisor.id, id: 999, createdAt: '2000-01-01' };
+  for (const role of ['administrador', 'supervisor', 'asistente_calidad']) {
+    await api(`/quality/production-records/${fullEdit.id}`, 'PUT', fullPayload, role);
+  }
+  await api(`/quality/production-records/${fullEdit.id}`, 'PUT', fullPayload, 'gerencia', 403);
+  await api(`/quality/production-records/${fullEdit.id}`, 'PUT', fullPayload, 'anonymous', 401);
+  const fullSaved = await ProductionRecord.findByPk(fullEdit.id);
+  check(fullSaved!.id === fullEdit.id && fullSaved!.userId === users.administrador.id && fullSaved!.productId === otherProduct.id &&
+    fullSaved!.lotNumber === fullPayload.lotNumber && fullSaved!.productionDate === fullPayload.productionDate &&
+    fullSaved!.shift === 'noche' && fullSaved!.productionLine === 'L2' && fullSaved!.totalProduced === 200 &&
+    fullSaved!.createdAt!.toISOString() === fullEdit.createdAt,
+    'full production update preserves ID and audit fields while saving every field and enforcing roles');
+  const validEditSnapshot = JSON.stringify(fullSaved!.toJSON());
+  for (const invalid of [{ productId: 999999 }, { lotNumber: '' }, { productionDate: '2026-02-30' },
+    { shift: 'invalid' }, { productionLine: 'x'.repeat(51) }, { totalProduced: 1 }]) {
+    await api(`/quality/production-records/${fullEdit.id}`, 'PUT', { ...fullPayload, ...invalid }, 'administrador', 400);
+  }
+  check(JSON.stringify((await ProductionRecord.findByPk(fullEdit.id))!.toJSON()) === validEditSnapshot,
+    'invalid full production updates save no partial changes');
   for (const defects of [[{ defectType: 'mancha', quantity: 201 }], [{ defectType: 'mancha', quantity: -1 }],
     [{ defectType: 'mancha', quantity: 1.5 }], [{ defectType: 'invalid_type', quantity: 1 }], { bad: true }]) {
     await api('/quality/quality-controls', 'POST', { productionRecordId: p.id, defects }, 'administrador', 400);
@@ -134,6 +179,10 @@ try {
   const zero = await production();
   const empty = (await api('/quality/quality-controls', 'POST', { productionRecordId: zero.id, defects: [] }, 'administrador', 201)).data;
   check(Number(empty.wastePercentage) === 0, 'a control with no defects has zero waste');
+  await api('/quality/quality-controls', 'POST', { productionRecordId: fullEdit.id, defects: [] }, 'administrador', 201);
+  await api(`/quality/production-records/${fullEdit.id}`, 'PUT', fullPayload, 'administrador', 409);
+  check(JSON.stringify((await ProductionRecord.findByPk(fullEdit.id))!.toJSON()) === validEditSnapshot,
+    'full production editing is blocked after its control exists');
   const parallel = await production();
   await Promise.all([0, 1].map(() => fetch(origin + '/api/quality/quality-controls', { method: 'POST', headers: {
     'Content-Type': 'application/json', Authorization: `Bearer ${tokens.administrador}` }, body: JSON.stringify({ productionRecordId: parallel.id, defects: [] }) })))
@@ -196,12 +245,16 @@ try {
   await page.emulateTimezone('America/Lima');
   await page.setViewport({ width: 1440, height: 1000 });
   await page.setRequestInterception(true);
-  let failEdit = false;
+  let failEdit = false, failBackSave = false;
+  const productionWrites: Array<{ method: string; path: string }> = [];
   const uiErrors: string[] = [];
   page.on('pageerror', (error: Error) => uiErrors.push(error.message));
   page.on('request', (request: any) => {
     const url = new URL(request.url());
-    if (failEdit && request.method() === 'PATCH' && url.pathname.includes('/quality/production-records/')) {
+    if (['POST', 'PUT', 'PATCH'].includes(request.method()) && url.pathname.includes('/quality/production-records')) {
+      productionWrites.push({ method: request.method(), path: url.pathname });
+    }
+    if ((failEdit && request.method() === 'PATCH' || failBackSave && request.method() === 'PUT') && url.pathname.includes('/quality/production-records/')) {
       void request.respond({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Error de prueba al guardar' }) });
     } else if (['127.0.0.1', 'localhost'].includes(url.hostname) || ['data:', 'blob:'].includes(url.protocol)) void request.continue();
     else void request.abort();
@@ -228,23 +281,54 @@ try {
   await click('Continuar a control');
   const uiProduction = (await (await createdResponse).json()).data;
   await page.waitForNetworkIdle();
+  const productionRowsBeforeBack = await ProductionRecord.count();
+  await fill('#qualityregister-field-9', 25.5);
+  await click('Agregar Defecto'); await page.select('#defect-type-0', 'mancha'); await fill('#defect-quantity-0', 20);
+  await click('Volver'); await page.waitForSelector('#qualityregister-field-1');
+  await page.select('#qualityregister-field-1', String(otherProduct.id)); await fill('#qualityregister-field-2', 'INTEGRITY-UI-UPDATED');
+  await page.$eval('#qualityregister-field-3', (e: HTMLInputElement) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(e, '2026-12-03'); e.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.select('#qualityregister-field-4', 'noche'); await fill('#qualityregister-field-5', 'L3');
+  await fill('#qualityregister-field-6', 150);
+  failBackSave = true;
+  const failedBackResponse = page.waitForResponse((r: any) => new URL(r.url()).pathname === `/api/quality/production-records/${uiProduction.id}` && r.request().method() === 'PUT');
+  await click('Continuar a control'); assert.equal((await failedBackResponse).status(), 503);
+  await page.waitForFunction(() => !(document.querySelector('main button[type=submit]') as HTMLButtonElement)?.disabled);
+  check(!!await page.$('#qualityregister-field-6') && await page.$eval('#qualityregister-field-6', (e: HTMLInputElement) => e.value) === '150' &&
+    await ProductionRecord.count() === productionRowsBeforeBack && (await ProductionRecord.findByPk(uiProduction.id))!.totalProduced === 100,
+    'failed save after Back preserves the draft, original ID and persisted production without creating another row');
+  failBackSave = false;
+  const savedBackResponse = page.waitForResponse((r: any) => new URL(r.url()).pathname === `/api/quality/production-records/${uiProduction.id}` && r.request().method() === 'PUT');
+  await click('Continuar a control'); assert.equal((await savedBackResponse).status(), 200); await page.waitForSelector('#qualityregister-field-9');
+  const afterBack = await ProductionRecord.findByPk(uiProduction.id);
+  check(await ProductionRecord.count() === productionRowsBeforeBack && afterBack!.productId === otherProduct.id && afterBack!.lotNumber === 'INTEGRITY-UI-UPDATED' &&
+    afterBack!.productionDate === '2026-12-03' && afterBack!.shift === 'noche' && afterBack!.productionLine === 'L3' && afterBack!.totalProduced === 150 &&
+    await page.$eval('#qualityregister-field-9', (e: HTMLInputElement) => e.value) === '25.5' && await page.$eval('#defect-quantity-0', (e: HTMLInputElement) => e.value) === '20',
+    'Back saves all production fields on the same row and preserves quality measurements and defects');
+  // Repeat Back without changes and send two synchronous submit events.
+  await click('Volver'); await page.waitForSelector('#qualityregister-field-6');
+  const putsBeforeDouble = productionWrites.filter(r => r.method === 'PUT').length;
+  const doubleResponse = page.waitForResponse((r: any) => new URL(r.url()).pathname === `/api/quality/production-records/${uiProduction.id}` && r.request().method() === 'PUT');
+  await page.$eval('main form', (e: HTMLFormElement) => { e.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); e.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  assert.equal((await doubleResponse).status(), 200); await page.waitForSelector('#qualityregister-field-9');
+  check(productionWrites.filter(r => r.method === 'PUT').length === putsBeforeDouble + 1 && await ProductionRecord.count() === productionRowsBeforeBack &&
+    productionWrites.filter(r => r.method === 'POST').length === 1, 'repeated Back and double submit reuse the original row with only one request per save');
   await click('Editar'); await page.waitForSelector('dialog[open]');
   await fill('#qualityregister-field-13', 300);
   await click('Cancelar', 'dialog button');
   await click('Editar'); await page.waitForSelector('dialog[open]');
-  check(await page.$eval('#qualityregister-field-13', (e: HTMLInputElement) => e.value) === '100' && (await ProductionRecord.findByPk(uiProduction.id))!.totalProduced === 100,
+  check(await page.$eval('#qualityregister-field-13', (e: HTMLInputElement) => e.value) === '150' && (await ProductionRecord.findByPk(uiProduction.id))!.totalProduced === 150,
     'canceling the production dialog discards its draft in UI and database');
   for (const [id, value] of [[13, 200], [14, 180], [15, 20]]) await fill(`#qualityregister-field-${id}`, value);
   failEdit = true;
   await click('Guardar Cambios', 'dialog button');
   await page.waitForSelector('dialog [role="alert"]');
-  check(await page.$eval('#qualityregister-field-13', (e: HTMLInputElement) => e.value) === '200' && (await ProductionRecord.findByPk(uiProduction.id))!.totalProduced === 100,
+  check(await page.$eval('#qualityregister-field-13', (e: HTMLInputElement) => e.value) === '200' && (await ProductionRecord.findByPk(uiProduction.id))!.totalProduced === 150,
     'failed edit keeps the dialog and draft open without changing production');
   failEdit = false;
   await click('Guardar Cambios', 'dialog button');
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
   check((await ProductionRecord.findByPk(uiProduction.id))!.totalProduced === 200, 'saving from the UI persists edited quantities');
-  await click('Agregar Defecto'); await page.select('#defect-type-0', 'mancha'); await fill('#defect-quantity-0', 201);
+  await fill('#defect-quantity-0', 201);
   await click('Revisar y Confirmar');
   check(!await page.$('dialog[open]'), 'UI prevents a summary with waste above 100%');
   await fill('#defect-quantity-0', 20); await click('Revisar y Confirmar'); await page.waitForSelector('dialog[open]');
@@ -253,6 +337,38 @@ try {
   const submitted = await submittedResponse;
   assert.equal(submitted.status(), 201);
   check(Number((await submitted.json()).data.wastePercentage) === 10, 'complete UI flow calculates waste from the persisted edited production');
+  await page.waitForSelector('#qualityregister-field-1');
+  await page.select('#qualityregister-field-1', String(product.id)); await fill('#qualityregister-field-2', 'INTEGRITY-UI-NEW');
+  for (const [id, value] of [[6, 50], [7, 50], [8, 0]]) await fill(`#qualityregister-field-${id}`, value);
+  const freshResponse = page.waitForResponse((r: any) => new URL(r.url()).pathname === '/api/quality/production-records' && r.request().method() === 'POST');
+  await page.$eval('main form', (e: HTMLFormElement) => { e.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); e.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  const fresh = (await (await freshResponse).json()).data; await page.waitForSelector('#qualityregister-field-9');
+  check(fresh.id !== uiProduction.id && await ProductionRecord.count() === productionRowsBeforeBack + 1 && productionWrites.filter(r => r.method === 'POST').length === 2,
+    'completing a control clears its production ID and double submit creates only one new production');
+
+  await page.goto(uiOrigin + '/dashboard/users', { waitUntil: 'networkidle2' });
+  await click('Crear Usuario'); await page.waitForSelector('dialog[open]');
+  await fill('#users-field-1', 'ui_inactive'); await fill('#users-field-2', '000 Inactive UI'); await fill('#users-field-3', 'ui_inactive@example.test'); await fill('#users-field-4', password);
+  await page.click('dialog #active');
+  const inactiveResponse = page.waitForResponse((r: any) => new URL(r.url()).pathname === '/api/users' && r.request().method() === 'POST');
+  await click('Crear', 'dialog button'); const inactiveResult = await inactiveResponse; assert.equal(inactiveResult.status(), 201); const inactiveUser = (await inactiveResult.json()).data;
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.waitForFunction(() => [...document.querySelectorAll('tbody tr')].some(row => row.textContent?.includes('000 Inactive UI') && row.textContent.includes('Inactivo')));
+  check(inactiveUser.active === false && (await User.findByPk(inactiveUser.id))!.active === false, 'user created with the UI checkbox unchecked is persisted and displayed as inactive');
+  // Test a real login screen with the newly created account in a separate context.
+  const loginContext = await browser.createIncognitoBrowserContext();
+  try {
+    const loginPage = await loginContext.newPage(); await loginPage.goto(uiOrigin + '/login', { waitUntil: 'networkidle2' });
+    await loginPage.type('#username', 'ui_inactive'); await loginPage.type('#password', password);
+    const deniedLogin = loginPage.waitForResponse((r: any) => new URL(r.url()).pathname === '/api/auth/login');
+    await loginPage.click('button[type=submit]'); assert.equal((await deniedLogin).status(), 401);
+    await loginPage.waitForNetworkIdle({ idleTime: 700 });
+    await loginPage.waitForSelector('#username');
+    check(new URL(loginPage.url()).pathname === '/login' && !await loginPage.evaluate(() => localStorage.getItem('token')), 'inactive account cannot start a browser session');
+  } finally { await loginContext.close(); }
+  await api(`/users/${inactiveUser.id}`, 'PUT', { active: true });
+  await api('/auth/login', 'POST', { username: 'ui_inactive', password }, 'anonymous');
+  checks.push('account created inactive can log in after an administrator activates it');
   check(uiErrors.length === 0, 'the browser reported no uncaught application errors');
   await page.screenshot({ path: path.join(output, 'quality-success.png'), fullPage: true });
   // Retain only review artifacts; database-backed generated files are removed in finally.

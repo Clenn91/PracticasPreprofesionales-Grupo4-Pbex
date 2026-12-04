@@ -9,7 +9,7 @@ import {
 } from '../models/index.js';
 import { Op } from 'sequelize';
 import { sendAlertEmail, isEmailEnabled } from '../config/email.js';
-import { DEFAULT_ALERT_THRESHOLD, DEFECT_TYPES } from '../config/constants.js';
+import { DEFAULT_ALERT_THRESHOLD, DEFECT_TYPES, SHIFTS } from '../config/constants.js';
 import type {
   PaginationResult,
   ProductionRecordInstance,
@@ -35,6 +35,14 @@ interface ProductionTotals {
   totalProduced: number;
   totalApproved: number;
   totalRejected: number;
+}
+
+interface ProductionDetails {
+  productId: number;
+  lotNumber: string;
+  productionDate: string;
+  shift: Shift;
+  productionLine: string;
 }
 
 const qualityError = (message: string, statusCode = 400): Error & { statusCode: number } =>
@@ -133,7 +141,8 @@ export const createProductionRecord = async (
 
 export const updateProductionRecord = async (
   recordId: number,
-  updates: Partial<ProductionTotals>
+  updates: Partial<ProductionTotals>,
+  details?: ProductionDetails
 ): Promise<ProductionRecordInstance> => {
   if (!Number.isSafeInteger(recordId) || recordId <= 0) throw qualityError('Registro de producción inválido');
   return sequelize.transaction(async (transaction) => {
@@ -149,7 +158,29 @@ export const updateProductionRecord = async (
       totalRejected: updates.totalRejected === undefined ? record.totalRejected : updates.totalRejected,
     };
     validateProductionTotals(totals);
-    await record.update(totals, { transaction });
+    if (details) {
+      if (!Number.isSafeInteger(details.productId) || details.productId <= 0 ||
+          !await Product.findByPk(details.productId, { transaction })) {
+        throw qualityError('Producto inválido');
+      }
+      if (typeof details.lotNumber !== 'string' || !details.lotNumber.trim() || details.lotNumber.length > 100) {
+        throw qualityError('El número de lote es obligatorio y no puede superar 100 caracteres');
+      }
+      if (typeof details.productionDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(details.productionDate) ||
+          !Number.isFinite(Date.parse(details.productionDate)) ||
+          new Date(details.productionDate).toISOString().slice(0, 10) !== details.productionDate) {
+        throw qualityError('Fecha de producción inválida');
+      }
+      if (!Object.values(SHIFTS).includes(details.shift)) throw qualityError('Turno inválido');
+      if (typeof details.productionLine !== 'string' || details.productionLine.length > 50) {
+        throw qualityError('La línea de producción no puede superar 50 caracteres');
+      }
+      await record.update({ ...totals, productId: details.productId, lotNumber: details.lotNumber,
+        productionDate: details.productionDate, shift: details.shift,
+        productionLine: details.productionLine }, { transaction });
+    } else {
+      await record.update(totals, { transaction });
+    }
     return record;
   });
 };

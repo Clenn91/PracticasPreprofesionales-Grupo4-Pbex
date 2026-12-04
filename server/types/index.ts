@@ -117,7 +117,7 @@ export interface ProductionRecordAttributes {
   productId: number;
   userId: number;
   lotNumber: string;
-  productionDate: Date;
+  productionDate: string | Date;
   shift: Shift;
   productionLine: string;
   totalProduced: number;

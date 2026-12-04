@@ -26,6 +26,7 @@ router.get(
   getProductionRecordsController
 );
 router.patch('/production-records/:id', updateProductionRecordController);
+router.put('/production-records/:id', updateProductionRecordController);
 
 // Control de calidad
 router.post(

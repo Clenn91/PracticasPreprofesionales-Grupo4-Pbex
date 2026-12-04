@@ -314,6 +314,8 @@ Las pruebas crean sus propios datos y desactivan el correo; no necesitan `seed`.
 
 `npm run test:quality-integrity` usa las credenciales PostgreSQL locales de `server/.env` para crear una base nueva `pbex_test_integrity_*`. Requiere permiso para crear bases, Chromium (Puppeteer) y `pdftotext` disponible en PATH o mediante `PDFTOTEXT_PATH`; en Windows también detecta la copia incluida en Git. Comprueba `init-db` desde cero y su repetición, guardado y cancelación de ediciones, rollback ante un error de base de datos, concurrencia, límites de merma y certificados PDF en Lima y UTC. Al terminar, incluso si una comprobación falla, cierra sus servidores y navegador, elimina su base temporal y verifica que los puertos queden libres. Conserva los resultados y PDF de evidencia en `test/results/quality-integrity/`.
 
+La regresión también verifica que «Volver» en el registro de calidad actualice la misma producción, conserve las mediciones y defectos y permita reintentar un error sin duplicar registros. Los cambios del primer paso se guardan antes de continuar; una producción con control de calidad ya no admite edición. Comprueba además que crear un usuario con «Usuario activo» desmarcado conserve ese estado y bloquee su inicio de sesión hasta que un administrador lo active, tanto en `/users` como en el endpoint administrativo `/auth/register`.
+
 ### Frontend (`client/`)
 
 ```bash

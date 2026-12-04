@@ -1,7 +1,8 @@
 import Dialog from '../components/Dialog';
-import { useState, FormEvent, ChangeEvent } from 'react';
+import { useState, useRef, FormEvent, ChangeEvent } from 'react';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { qualityAPI, productAPI } from '../services/api';
+import type { ProductionRecordInput } from '../services/api';
 import toast from 'react-hot-toast';
 import { SHIFTS, DEFECT_TYPES } from '../utils/constants';
 import type { Product } from '../types';
@@ -54,6 +55,7 @@ const QualityRegister = () => {
   });
 
   const queryClient = useQueryClient();
+  const productionSubmitPending = useRef(false);
 
   const { data: products } = useQuery<Product[]>('products', () =>
     productAPI.getAll({ active: true }).then((res) => res.data.data)
@@ -71,20 +73,28 @@ const QualityRegister = () => {
     { enabled: !!formData.productionRecordId && step === 2 }
   );
 
-  const createProductionRecordMutation = useMutation(
-    (data: any) => qualityAPI.createProductionRecord(data),
+  const saveProductionRecordMutation = useMutation(
+    (data: ProductionRecordInput) => formData.productionRecordId
+      ? qualityAPI.saveProductionRecord(formData.productionRecordId, data)
+      : qualityAPI.createProductionRecord(data),
     {
       onSuccess: (response: any) => {
-        toast.success('Registro de producción creado');
+        const record = response.data.data;
+        toast.success(formData.productionRecordId ? 'Registro de producción actualizado' : 'Registro de producción creado');
         setFormData((prev) => ({
           ...prev,
-          productionRecordId: response.data.data.id,
+          productId: String(record.productId), lotNumber: record.lotNumber,
+          productionDate: record.productionDate, shift: record.shift, productionLine: record.productionLine || '',
+          totalProduced: record.totalProduced, totalApproved: record.totalApproved, totalRejected: record.totalRejected,
+          productionRecordId: record.id,
         }));
         setStep(2);
+        queryClient.invalidateQueries('dashboard-metrics');
       },
       onError: (error: any) => {
-        toast.error(error.response?.data?.message || 'Error al crear registro');
+        toast.error(error.response?.data?.message || 'Error al guardar el registro de producción');
       },
+      onSettled: () => { productionSubmitPending.current = false; },
     }
   );
 
@@ -150,12 +160,17 @@ const QualityRegister = () => {
 
   const handleProductionSubmit = (e: FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
+    if (productionSubmitPending.current) return;
     
-    const totalProduced = parseInt(formData.totalProduced.toString());
-    const totalApproved = parseInt(formData.totalApproved.toString());
-    const totalRejected = parseInt(formData.totalRejected.toString());
+    const totalProduced = Number(formData.totalProduced);
+    const totalApproved = Number(formData.totalApproved);
+    const totalRejected = Number(formData.totalRejected);
 
     // Validaciones
+    if (![totalProduced, totalApproved, totalRejected].every(Number.isSafeInteger)) {
+      toast.error('Las cantidades deben ser números enteros');
+      return;
+    }
     if (totalProduced <= 0) {
       toast.error('El total producido debe ser mayor a 0');
       return;
@@ -173,7 +188,8 @@ const QualityRegister = () => {
       return;
     }
 
-    createProductionRecordMutation.mutate({
+    productionSubmitPending.current = true;
+    saveProductionRecordMutation.mutate({
       productId: parseInt(formData.productId),
       lotNumber: formData.lotNumber,
       productionDate: formData.productionDate,
@@ -254,6 +270,7 @@ const QualityRegister = () => {
 
         {step === 1 ? (
           <form onSubmit={handleProductionSubmit} className="space-y-4">
+            <fieldset disabled={saveProductionRecordMutation.isLoading} className="contents">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="qualityregister-field-1" className="block text-sm font-medium text-gray-700 mb-1">
@@ -372,10 +389,11 @@ const QualityRegister = () => {
             </div>
 
             <div className="form-actions">
-              <button type="submit" className="btn btn-primary" disabled={createProductionRecordMutation.isLoading}>
-                {createProductionRecordMutation.isLoading ? 'Guardando producción...' : 'Continuar a control de calidad'}
+              <button type="submit" className="btn btn-primary" disabled={saveProductionRecordMutation.isLoading}>
+                {saveProductionRecordMutation.isLoading ? 'Guardando producción...' : 'Continuar a control de calidad'}
               </button>
             </div>
+            </fieldset>
           </form>
         ) : (
           <>
