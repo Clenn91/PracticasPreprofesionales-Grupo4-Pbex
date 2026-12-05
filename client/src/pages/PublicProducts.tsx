@@ -100,7 +100,7 @@ const PublicProducts = () => {
                 id="catalog-filters"
                 className={`${
                   showFilters ? 'block' : 'hidden'
-                } lg:block filter-panel space-y-6`}
+                } lg:block filter-panel space-y-6 lg:sticky lg:top-[9.5rem] lg:max-h-[calc(100dvh-10.5rem)] lg:overflow-y-auto lg:overscroll-contain`}
               >
                 {/* Filtros de Categorías */}
                 <div>

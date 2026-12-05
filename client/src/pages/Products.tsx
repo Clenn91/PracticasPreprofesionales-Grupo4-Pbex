@@ -347,7 +347,7 @@ const Products = () => {
             id="product-filters"
             className={`${
               showFilters ? "block" : "hidden"
-            } lg:block filter-panel space-y-6`}
+            } lg:block filter-panel space-y-6 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:overscroll-contain`}
           >
             {/* Filtros de Categorías */}
             <div>

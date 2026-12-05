@@ -1,24 +1,48 @@
 import Dialog from '../components/Dialog';
-import { useState, FormEvent } from "react";
+import { useEffect, useState, FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "react-query";
 import { nonConformityAPI, productAPI, qualityAPI } from "../services/api";
 import toast from "react-hot-toast";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import type { NonConformity, Product, ProductionRecord } from "../types";
+
+const EMPTY_FORM = {
+  productId: "",
+  productionRecordId: "",
+  description: "",
+  severity: "media" as NonConformity["severity"],
+};
 
 const NonConformities = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showCreateModal, setShowCreateModal] = useState(false);
   
   // Pre-llenar datos si viene de una alerta
-  const alertData = location.state as any;
-  const [formData, setFormData] = useState({
-    productId: alertData?.productId?.toString() || "",
-    productionRecordId: alertData?.productionRecordId?.toString() || "",
-    description: alertData?.description || "",
-    severity: alertData?.severity || "media" as "baja" | "media" | "alta" | "critica",
-  });
+  const alertData = location.state as Partial<Pick<NonConformity,
+    "productId" | "productionRecordId" | "description" | "severity">> | null;
+  const [formData, setFormData] = useState(EMPTY_FORM);
+
+  useEffect(() => {
+    if (!alertData) return;
+    setFormData({
+      productId: alertData.productId?.toString() || "",
+      productionRecordId: alertData.productionRecordId?.toString() || "",
+      description: alertData.description || "",
+      severity: alertData.severity || "media",
+    });
+    setShowCreateModal(true);
+  }, [alertData]);
+
+  const closeCreateModal = () => {
+    setShowCreateModal(false);
+    setFormData(EMPTY_FORM);
+    if (location.state) {
+      navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
+        { replace: true, state: null });
+    }
+  };
 
   const { data, isLoading } = useQuery<{ data: NonConformity[] }>(
     "non-conformities",
@@ -49,17 +73,7 @@ const NonConformities = () => {
       onSuccess: () => {
         toast.success("No conformidad reportada exitosamente");
         queryClient.invalidateQueries("non-conformities");
-        setShowCreateModal(false);
-        setFormData({
-          productId: "",
-          productionRecordId: "",
-          description: "",
-          severity: "media",
-        });
-        // Limpiar el estado de navegación
-        if (location.state) {
-          window.history.replaceState({}, document.title);
-        }
+        closeCreateModal();
       },
       onError: (error: any) => {
         toast.error(
@@ -99,7 +113,7 @@ const NonConformities = () => {
           </p>
         </div>
         <button
-          onClick={() => setShowCreateModal(true)}
+          onClick={() => { setFormData(EMPTY_FORM); setShowCreateModal(true); }}
           className="btn btn-primary"
         >
           + Reportar No Conformidad
@@ -163,7 +177,7 @@ const NonConformities = () => {
 
       {/* Modal de creación */}
       {showCreateModal && (
-        <Dialog title={"Reportar no conformidad"} onClose={() => { setShowCreateModal(false); setFormData({ productId: "", productionRecordId: "", description: "", severity: "media" }); if (location.state) window.history.replaceState({}, document.title); }} busy={createMutation.isLoading} wide
+        <Dialog title={"Reportar no conformidad"} onClose={closeCreateModal} busy={createMutation.isLoading} wide
           description="Describe el problema e indica su severidad. Los campos con * son obligatorios.">
             <form onSubmit={handleCreateSubmit} className="space-y-4">
               <div>
@@ -258,18 +272,7 @@ const NonConformities = () => {
               <div className="flex justify-end space-x-3 pt-4">
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowCreateModal(false);
-                    setFormData({
-                      productId: "",
-                      productionRecordId: "",
-                      description: "",
-                      severity: "media",
-                    });
-                    if (location.state) {
-                      window.history.replaceState({}, document.title);
-                    }
-                  }}
+                  onClick={closeCreateModal}
                   className="btn btn-secondary"
                 >
                   Cancelar
